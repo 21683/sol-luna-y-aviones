@@ -1,0 +1,66 @@
+name: Compilar APK Nativo
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar archivos del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Crear app Android WebView nativa
+        run: |
+          npm install -g cordova
+          cordova create app com.joseramonreyesjurado.sollunaaviones "Sol, Luna y Aviones"
+          rm -rf app/www/*
+          cp index.html manifest.json sw.js icon.svg icon-512.png app/www/
+          cd app
+          cordova plugin add cordova-plugin-geolocation
+          cat << 'EOF' > config.xml
+          <?xml version='1.0' encoding='utf-8'?>
+          <widget id="com.joseramonreyesjurado.sollunaaviones" version="1.0.0" xmlns="http://w3.org" xmlns:cdv="http://apache.org">
+              <name>Sol, Luna y Aviones</name>
+              <description>Radar de tránsitos astronómicos</description>
+              <author>@joseramonreyesjurado</author>
+              <content src="index.html" />
+              <access origin="*" />
+              <allow-navigation href="*" />
+              <preference name="Orientation" value="portrait" />
+              <preference name="DisallowOverscroll" value="true" />
+              <icon src="www/icon-512.png" />
+          </widget>
+          EOF
+          cordova platform add android
+          cordova build android --release
+
+      - name: Firmar APK
+        run: |
+          KEYTOOL=$(find $JAVA_HOME -name keytool | head -n 1)
+          APKSIGNER=$(find $ANDROID_HOME/build-tools -name apksigner | sort -r | head -n 1)
+          ZIPALIGN=$(find $ANDROID_HOME/build-tools -name zipalign | sort -r | head -n 1)
+          $KEYTOOL -genkey -v -keystore release.keystore -alias radar -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=Jose Ramon Reyes Jurado, O=AstroRadar, C=ES"
+          UNSIGNED="app/platforms/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          $ZIPALIGN -v -p 4 "$UNSIGNED" aligned.apk
+          $APKSIGNER sign --ks release.keystore --ks-pass pass:123456 --key-pass pass:123456 --out "Sol-Luna-y-Aviones.apk" aligned.apk
+
+      - name: Publicar APK descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sol-Luna-y-Aviones-APK
+          path: Sol-Luna-y-Aviones.apk

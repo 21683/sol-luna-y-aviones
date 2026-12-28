@@ -1,0 +1,19 @@
+{
+  "name": "Sol, Luna y Aviones",
+  "short_name": "Sol, Luna y Aviones",
+  "description": "Radar de tránsitos de aeronaves frente al Sol y la Luna",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#050811",
+  "theme_color": "#050811",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

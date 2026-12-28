@@ -21,51 +21,36 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Instalar Cordova y Gradle
+      - name: Crear proyecto Android nativo con Capacitor
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gradle
-          npm install -g cordova
+          mkdir -p www
+          cp index.html manifest.json sw.js icon.svg icon-512.png www/
+          npm init -y
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npx cap init "Sol, Luna y Aviones" "com.joseramonreyesjurado.sollunaaviones" --web-dir=www
+          npx cap add android
 
-      - name: Crear app Android WebView nativa
-        run: |
-          cordova create app com.joseramonreyesjurado.sollunaaviones "Sol, Luna y Aviones"
-          rm -rf app/www/*
-          cp index.html manifest.json sw.js icon.svg icon-512.png app/www/
-          cp icon-512.png app/icon.png
-          cd app
-          cordova plugin add cordova-plugin-geolocation
-          NS1="http://www.w3"".org/ns/widgets"
-          NS2="http://cordova.apache"".org/ns/1.0"
-          cat << EOF > config.xml
-          <?xml version='1.0' encoding='utf-8'?>
-          <widget id="com.joseramonreyesjurado.sollunaaviones" version="1.0.0" xmlns="$NS1" xmlns:cdv="$NS2">
-              <name>Sol, Luna y Aviones</name>
-              <description>Radar de transitos astronomicos</description>
-              <author>@joseramonreyesjurado</author>
-              <content src="index.html" />
-              <access origin="*" />
-              <allow-navigation href="*" />
-              <preference name="Orientation" value="portrait" />
-              <preference name="DisallowOverscroll" value="true" />
-              <icon src="icon.png" />
-          </widget>
-          EOF
-          cordova platform add android
-          cordova build android --release
+          # Añadir permiso de GPS y ocultar barra de título
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <application|' "$MANIFEST"
 
-      - name: Firmar APK
+          # Copiar icono a mipmap para que salga la Luna con el avión
+          for dir in android/app/src/main/res/mipmap-*; do
+            if [ -d "$dir" ]; then
+              rm -f "$dir"/*.webp "$dir"/*.png
+              cp icon-512.png "$dir/ic_launcher.png"
+              cp icon-512.png "$dir/ic_launcher_round.png"
+            fi
+          done
+
+      - name: Compilar APK limpia
         run: |
-          KEYTOOL=$(find $JAVA_HOME -name keytool | head -n 1)
-          APKSIGNER=$(find $ANDROID_HOME/build-tools -name apksigner | sort -r | head -n 1)
-          ZIPALIGN=$(find $ANDROID_HOME/build-tools -name zipalign | sort -r | head -n 1)
-          $KEYTOOL -genkey -v -keystore release.keystore -alias radar -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=Jose Ramon Reyes Jurado, O=AstroRadar, C=ES"
-          UNSIGNED=$(find app/platforms/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          $ZIPALIGN -v -p 4 "$UNSIGNED" aligned.apk
-          $APKSIGNER sign --ks release.keystore --ks-pass pass:123456 --key-pass pass:123456 --out "Sol-Luna-y-Aviones.apk" aligned.apk
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Publicar APK descargable
         uses: actions/upload-artifact@v4
         with:
           name: Sol-Luna-y-Aviones-APK
-          path: Sol-Luna-y-Aviones.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk

@@ -15,11 +15,11 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Configurar Java 17
+      - name: Configurar Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Crear proyecto Android nativo con Capacitor
         run: |
@@ -30,16 +30,16 @@ jobs:
           npx cap init "Sol, Luna y Aviones" "com.joseramonreyesjurado.sollunaaviones" --web-dir=www
           npx cap add android
 
-          # Añadir permiso de GPS y ocultar barra de título
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <application|' "$MANIFEST"
 
-          # Copiar icono a mipmap para que salga la Luna con el avión
-          for dir in android/app/src/main/res/mipmap-*; do
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          for dir in android/app/src/main/res/mipmap-*dpi; do
             if [ -d "$dir" ]; then
               rm -f "$dir"/*.webp "$dir"/*.png
               cp icon-512.png "$dir/ic_launcher.png"
               cp icon-512.png "$dir/ic_launcher_round.png"
+              cp icon-512.png "$dir/ic_launcher_foreground.png"
             fi
           done
 

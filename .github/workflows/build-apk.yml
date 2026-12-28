@@ -24,19 +24,26 @@ jobs:
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Instalar Gradle y Cordova
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gradle
+          npm install -g cordova
+
       - name: Crear app Android WebView nativa
         run: |
-          npm install -g cordova
           cordova create app com.joseramonreyesjurado.sollunaaviones "Sol, Luna y Aviones"
           rm -rf app/www/*
           cp index.html manifest.json sw.js icon.svg icon-512.png app/www/
           cd app
           cordova plugin add cordova-plugin-geolocation
-          cat << 'EOF' > config.xml
+          NS1="http://www.w3"".org/ns/widgets"
+          NS2="http://cordova.apache"".org/ns/1.0"
+          cat << EOF > config.xml
           <?xml version='1.0' encoding='utf-8'?>
-          <widget id="com.joseramonreyesjurado.sollunaaviones" version="1.0.0" xmlns="http://w3.org" xmlns:cdv="http://apache.org">
+          <widget id="com.joseramonreyesjurado.sollunaaviones" version="1.0.0" xmlns="$NS1" xmlns:cdv="$NS2">
               <name>Sol, Luna y Aviones</name>
-              <description>Radar de tránsitos astronómicos</description>
+              <description>Radar de transitos astronomicos</description>
               <author>@joseramonreyesjurado</author>
               <content src="index.html" />
               <access origin="*" />
@@ -55,7 +62,7 @@ jobs:
           APKSIGNER=$(find $ANDROID_HOME/build-tools -name apksigner | sort -r | head -n 1)
           ZIPALIGN=$(find $ANDROID_HOME/build-tools -name zipalign | sort -r | head -n 1)
           $KEYTOOL -genkey -v -keystore release.keystore -alias radar -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=Jose Ramon Reyes Jurado, O=AstroRadar, C=ES"
-          UNSIGNED="app/platforms/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          UNSIGNED=$(find app/platforms/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           $ZIPALIGN -v -p 4 "$UNSIGNED" aligned.apk
           $APKSIGNER sign --ks release.keystore --ks-pass pass:123456 --key-pass pass:123456 --out "Sol-Luna-y-Aviones.apk" aligned.apk
 

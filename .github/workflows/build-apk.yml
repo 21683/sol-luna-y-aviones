@@ -26,10 +26,9 @@ jobs:
           mkdir -p www
           cp index.html manifest.json sw.js icon.svg icon-512.png www/
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/local-notifications
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/local-notifications@6
           npx cap init "Sol, Luna y Aviones" "com.joseramonreyesjurado.sollunaaviones" --web-dir=www
           npx cap add android
-          npx cap sync android
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <application|' "$MANIFEST"
@@ -66,6 +65,8 @@ jobs:
               cp icon-512.png "$dir/ic_launcher_foreground.png"
             fi
           done
+
+          npx cap sync android
 
       - name: Compilar APK limpia
         run: |

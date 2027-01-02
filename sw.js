@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sol-luna-aviones-v2';
+const CACHE_NAME = 'sol-luna-aviones-v3';
 const ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (e) => {

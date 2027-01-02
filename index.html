@@ -1073,41 +1073,10 @@ function startRadarAppOnce() {
   </div>
 </div>
 
-<script type="module">
-import { initializeApp } from "https://gstatic.com";
-import {
-  getAuth,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  onAuthStateChanged,
-  signOut,
-  reload
-} from "https://gstatic.com";
-import {
-  getDatabase,
-  ref,
-  set,
-  update
-} from "https://gstatic.com";
-
-const firebaseConfig = {
-  apiKey: "AIzaSyCCPUgP6RJ9PhYevmuljDN2DH4GQRNArHI",
-  authDomain: "https://firebaseapp.com",
-  databaseURL: "https://firebasedatabase.app",
-  projectId: "sollunayaviones",
-  storageBucket: "sollunayaviones.firebasestorage.app",
-  messagingSenderId: "830990320135",
-  appId: "1:830990320135:web:73703e0051dcea27d020a2"
-};
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-auth.languageCode = 'es';
-const db = getDatabase(app);
-
+<script>
 let authMode = 'login';
+let fbAuth = null;
+let fbDb = null;
 
 function showAuthMsg(text, isError) {
   const el = document.getElementById('auth-msg');
@@ -1115,16 +1084,80 @@ function showAuthMsg(text, isError) {
   el.className = 'auth-msg ' + (isError ? 'err' : 'ok');
 }
 
-window.switchAuthMode = function(mode) {
+function switchAuthMode(mode) {
   authMode = mode;
   document.getElementById('tab-login').classList.toggle('active', mode === 'login');
   document.getElementById('tab-reg').classList.toggle('active', mode === 'register');
   document.getElementById('auth-pass2').style.display = mode === 'register' ? 'block' : 'none';
   document.getElementById('auth-submit-btn').textContent = mode === 'login' ? 'Entrar al Radar' : 'Crear cuenta y verificar correo';
   document.getElementById('auth-msg').className = 'auth-msg';
-};
+}
 
-window.submitAuthForm = async function() {
+function loadScriptSeq(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+(async function initFirebaseGate() {
+  try {
+    const base = "https://www.gstatic" + ".com/firebasejs/10.12.2/";
+    await loadScriptSeq(base + "firebase-app-compat.js");
+    await loadScriptSeq(base + "firebase-auth-compat.js");
+    await loadScriptSeq(base + "firebase-database-compat.js");
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCCPUgP6RJ9PhYevmuljDN2DH4GQRNArHI",
+      authDomain: "sollunayaviones." + "firebaseapp.com",
+      databaseURL: "https://sollunayaviones-default-rtdb.europe-west1." + "firebasedatabase.app",
+      projectId: "sollunayaviones",
+      storageBucket: "sollunayaviones.firebasestorage.app",
+      messagingSenderId: "830990320135",
+      appId: "1:830990320135:web:73703e0051dcea27d020a2"
+    };
+
+    if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+    fbAuth = firebase.auth();
+    fbAuth.languageCode = 'es';
+    fbDb = firebase.database();
+
+    fbAuth.onAuthStateChanged(async (user) => {
+      if (!user) {
+        document.getElementById('auth-gate').classList.remove('hidden');
+        document.getElementById('auth-form-box').style.display = 'block';
+        document.getElementById('auth-verify-box').style.display = 'none';
+        return;
+      }
+      if (!user.emailVerified) {
+        document.getElementById('auth-gate').classList.remove('hidden');
+        document.getElementById('auth-form-box').style.display = 'none';
+        document.getElementById('auth-verify-box').style.display = 'block';
+        document.getElementById('verify-email-lbl').textContent = user.email;
+        try {
+          await fbDb.ref('usuarios/' + user.uid).set({
+            email: user.email,
+            verificado: false,
+            creadoEn: new Date().toISOString()
+          });
+        } catch (e) {}
+        return;
+      }
+      await handleVerifiedAccess(user);
+    });
+  } catch (e) {
+    showAuthMsg('Error conectando con el servidor de acceso. Revisa tu conexión.', true);
+  }
+})();
+
+async function submitAuthForm() {
+  if (!fbAuth) {
+    showAuthMsg('Conectando con el servidor, espera un segundo y vuelve a pulsar...', true);
+    return;
+  }
   const email = document.getElementById('auth-email').value.trim();
   const pass = document.getElementById('auth-pass').value;
   const pass2 = document.getElementById('auth-pass2').value;
@@ -1140,11 +1173,11 @@ window.submitAuthForm = async function() {
   btn.disabled = true;
   try {
     if (authMode === 'register') {
-      const cred = await createUserWithEmailAndPassword(auth, email, pass);
-      await sendEmailVerification(cred.user);
+      const cred = await fbAuth.createUserWithEmailAndPassword(email, pass);
+      await cred.user.sendEmailVerification();
       showAuthMsg('Cuenta creada. Te hemos enviado el enlace de verificación a tu correo.', false);
     } else {
-      await signInWithEmailAndPassword(auth, email, pass);
+      await fbAuth.signInWithEmailAndPassword(email, pass);
     }
   } catch (err) {
     let msg = 'Error de acceso: ' + (err.code || err.message);
@@ -1156,90 +1189,66 @@ window.submitAuthForm = async function() {
   } finally {
     btn.disabled = false;
   }
-};
+}
 
-window.resendVerificationEmail = async function() {
-  if (!auth.currentUser) return;
+async function resendVerificationEmail() {
+  if (!fbAuth || !fbAuth.currentUser) return;
   try {
-    await sendEmailVerification(auth.currentUser);
+    await fbAuth.currentUser.sendEmailVerification();
     showAuthMsg('Correo de verificación reenviado. Revisa tu bandeja o Spam.', false);
   } catch (e) {
     showAuthMsg('Espera un momento antes de volver a reenviar el correo.', true);
   }
-};
+}
 
-window.checkEmailVerifiedNow = async function() {
-  if (!auth.currentUser) return;
+async function checkEmailVerifiedNow() {
+  if (!fbAuth || !fbAuth.currentUser) return;
   try {
-    await reload(auth.currentUser);
-    if (auth.currentUser.emailVerified) {
-      await handleVerifiedAccess(auth.currentUser);
+    await fbAuth.currentUser.reload();
+    if (fbAuth.currentUser.emailVerified) {
+      await handleVerifiedAccess(fbAuth.currentUser);
     } else {
       showAuthMsg('Todavía consta sin verificar. Pulsa el enlace que te llegó al correo y vuelve a tocar aquí.', true);
     }
   } catch (e) {
     showAuthMsg('Error comprobando verificación. Revisa tu conexión.', true);
   }
-};
+}
 
-window.resetUserPassword = async function() {
+async function resetUserPassword() {
+  if (!fbAuth) return;
   const email = document.getElementById('auth-email').value.trim();
   if (!email) {
     showAuthMsg('Escribe arriba tu correo electrónico y vuelve a pulsar "¿Olvidaste tu contraseña?".', true);
     return;
   }
   try {
-    await sendPasswordResetEmail(auth, email);
+    await fbAuth.sendPasswordResetEmail(email);
     showAuthMsg('Te hemos enviado un correo para restablecer tu contraseña.', false);
   } catch (e) {
     showAuthMsg('No se pudo enviar el correo de recuperación. Verifica la dirección.', true);
   }
-};
+}
 
-window.logoutFirebaseUser = async function() {
-  await signOut(auth);
+async function logoutFirebaseUser() {
+  if (fbAuth) await fbAuth.signOut();
   document.getElementById('auth-verify-box').style.display = 'none';
   document.getElementById('auth-form-box').style.display = 'block';
   document.getElementById('auth-msg').className = 'auth-msg';
   document.getElementById('auth-gate').classList.remove('hidden');
-};
+}
 
 async function handleVerifiedAccess(user) {
   document.getElementById('auth-gate').classList.add('hidden');
   startRadarAppOnce();
   try {
-    const userRef = ref(db, 'usuarios/' + user.uid);
-    await update(userRef, {
+    await fbDb.ref('usuarios/' + user.uid).update({
       email: user.email,
       verificado: true,
       ultimoAcceso: new Date().toISOString()
     });
   } catch (e) {}
 }
-
-onAuthStateChanged(auth, async (user) => {
-  if (!user) {
-    document.getElementById('auth-gate').classList.remove('hidden');
-    document.getElementById('auth-form-box').style.display = 'block';
-    document.getElementById('auth-verify-box').style.display = 'none';
-    return;
-  }
-  if (!user.emailVerified) {
-    document.getElementById('auth-gate').classList.remove('hidden');
-    document.getElementById('auth-form-box').style.display = 'none';
-    document.getElementById('auth-verify-box').style.display = 'block';
-    document.getElementById('verify-email-lbl').textContent = user.email;
-    try {
-      await set(ref(db, 'usuarios/' + user.uid), {
-        email: user.email,
-        verificado: false,
-        creadoEn: new Date().toISOString()
-      });
-    } catch (e) {}
-    return;
-  }
-  await handleVerifiedAccess(user);
-});
 </script>
 </body>
 </html>

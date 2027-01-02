@@ -352,12 +352,22 @@ function closeFullscreenVisor() {
   fullscreenVisorActive = false;
   document.getElementById('fullscreen-visor').classList.remove('active');
 }
+let isFetchingFlights = false;
+
 async function fetchFlightsData() {
+  if (isFetchingFlights) return;
+  isFetchingFlights = true;
+
   const lat = userPos.lat.toFixed(4), lon = userPos.lon.toFixed(4), dist = 150;
   const apiPill = document.getElementById('api-status');
   const planesPill = document.getElementById('planes-count');
   const diagList = document.getElementById('diag-list');
   nextFetchCountdown = 15;
+
+  if (!lastFetchTimestamp) {
+    apiPill.style.color = '#fbbf24';
+    apiPill.innerText = '🟡 Conectando radar...';
+  }
 
   const applyPlanesSuccess = (planes, srcLabel, detailText) => {
     const now = Date.now();
@@ -370,52 +380,49 @@ async function fetchFlightsData() {
     diagList.innerHTML = `<div class="diag-row"><span>Servidor</span><span style="color:var(--success)">Conectado (${new Date().toLocaleTimeString()})</span></div><div class="diag-row"><span>Fuentes activas</span><span>${detailText}</span></div><div class="diag-row"><span>Total sin duplicados</span><span>${latestFlights.length} aeronaves</span></div>`;
   };
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort('Tiempo de espera agotado (12s)'), 12000);
-    const url = `${WORKER_URL}?lat=${lat}&lon=${lon}&dist=${dist}&t=${Date.now()}`;
-    const res = await fetch(url, { signal: controller.signal });
+  const fetchFromWorker = async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort('Timeout Worker 25s'), 25000);
+    const res = await fetch(`${WORKER_URL}?lat=${lat}&lon=${lon}&dist=${dist}&t=${Date.now()}`, { signal: ctrl.signal, cache: 'no-store' });
     clearTimeout(timer);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`Worker HTTP ${res.status}`);
     const data = await res.json();
+    if (!data || !data.ok || !Array.isArray(data.planes)) throw new Error('Formato inválido');
+    const srcs = data.activeSources || [];
+    const srcSummary = srcs.length > 0 ? srcs.map(s => `${s.name} (${s.count})`).join(' · ') : 'Cloudflare';
+    return { planes: data.planes, label: `${srcs.length || 1} fuentes`, detail: srcSummary };
+  };
 
-    if (data && data.ok && Array.isArray(data.planes)) {
-      const srcs = data.activeSources || [];
-      const srcSummary = srcs.length > 0 ? srcs.map(s => `${s.name} (${s.count})`).join(' · ') : 'Cloudflare';
-      applyPlanesSuccess(data.planes, `${srcs.length || 1} fuentes`, srcSummary);
-      return;
-    }
-    throw new Error('Formato inválido');
-  } catch (err) {
-    // Respaldo directo inmediato a Airplanes.live si el Worker tarda o falla
-    try {
-      const hAl = "api.airplanes" + ".live";
-      const ctrl2 = new AbortController();
-      const t2 = setTimeout(() => ctrl2.abort('Timeout respaldo'), 8000);
-      const res2 = await fetch(`https://${hAl}/v2/point/${lat}/${lon}/${dist}`, { signal: ctrl2.signal });
-      clearTimeout(t2);
-      if (res2.ok) {
-        const d2 = await res2.json();
-        const acList = Array.isArray(d2.ac) ? d2.ac : [];
-        const mapped = acList
-          .filter(a => typeof a.lat === 'number' && typeof a.lon === 'number' && a.alt_baro !== 'ground')
-          .map(a => ({
-            id: (a.flight || a.r || a.hex || 'N/A').trim(),
-            hex: a.hex || '',
-            type: a.t || 'Avión',
-            reg: a.r || '',
-            lat: a.lat,
-            lon: a.lon,
-            altFt: typeof a.alt_baro === 'number' ? a.alt_baro : 0,
-            gsKt: typeof a.gs === 'number' ? a.gs : 0,
-            track: typeof a.track === 'number' ? a.track : 0
-          }));
-        applyPlanesSuccess(mapped, 'Respaldo Live', `Airplanes.live (${mapped.length})`);
-        return;
-      }
-    } catch (e2) {}
+  const fetchFromAdsbFi = async () => {
+    const hAdsb = "opendata.adsb" + ".fi";
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort('Timeout ADSB.fi 25s'), 25000);
+    const res = await fetch(`https://${hAdsb}/api/v2/lat/${lat}/lon/${lon}/dist/${dist}`, { signal: ctrl.signal, cache: 'no-store' });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error(`ADSB HTTP ${res.status}`);
+    const data = await res.json();
+    const acList = Array.isArray(data.ac) ? data.ac : [];
+    const mapped = acList
+      .filter(a => typeof a.lat === 'number' && typeof a.lon === 'number' && a.alt_baro !== 'ground')
+      .map(a => ({
+        id: (a.flight || a.r || a.hex || 'N/A').trim(),
+        hex: a.hex || '',
+        type: a.t || 'Avión',
+        reg: a.r || '',
+        lat: a.lat,
+        lon: a.lon,
+        altFt: typeof a.alt_baro === 'number' ? a.alt_baro : 0,
+        gsKt: typeof a.gs === 'number' ? a.gs : 0,
+        track: typeof a.track === 'number' ? a.track : 0
+      }));
+    return { planes: mapped, label: 'ADSB.fi Live', detail: `ADSB.fi (${mapped.length})` };
+  };
 
-    const errTxt = (typeof err === 'string' ? err : (err && err.message)) || 'Error red';
+  try {
+    const winner = await Promise.any([fetchFromWorker(), fetchFromAdsbFi()]);
+    applyPlanesSuccess(winner.planes, winner.label, winner.detail);
+  } catch (aggErr) {
+    const msg = (aggErr && aggErr.errors && aggErr.errors[0]) ? String(aggErr.errors[0]) : 'Sin respuesta de red';
     const ageSec = lastFetchTimestamp ? Math.round((Date.now() - lastFetchTimestamp) / 1000) : 999;
     if (ageSec < 120 && latestFlights.length > 0) {
       apiPill.style.color = '#fbbf24';
@@ -426,7 +433,9 @@ async function fetchFlightsData() {
       apiPill.innerText = `🔴 Reintentando · ${nextFetchCountdown}s`;
       apiPill.classList.add('err');
     }
-    diagList.innerHTML = `<div class="diag-row"><span>Último intento</span><span style="color:var(--danger)">${errTxt}</span></div>`;
+    diagList.innerHTML = `<div class="diag-row"><span>Último intento</span><span style="color:var(--danger)">${msg}</span></div>`;
+  } finally {
+    isFetchingFlights = false;
   }
 }
 

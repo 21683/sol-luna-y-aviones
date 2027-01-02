@@ -359,9 +359,20 @@ async function fetchFlightsData() {
   const diagList = document.getElementById('diag-list');
   nextFetchCountdown = 15;
 
+  const applyPlanesSuccess = (planes, srcLabel, detailText) => {
+    const now = Date.now();
+    latestFlights = planes.map(p => ({ ...p, fetchedAt: now }));
+    lastFetchTimestamp = now;
+    apiPill.style.color = '#10b981';
+    apiPill.innerText = `🟢 OK · ${srcLabel} · 15s`;
+    apiPill.classList.remove('err');
+    planesPill.innerText = `✈️ ${latestFlights.length} aviones (150 km)`;
+    diagList.innerHTML = `<div class="diag-row"><span>Servidor</span><span style="color:var(--success)">Conectado (${new Date().toLocaleTimeString()})</span></div><div class="diag-row"><span>Fuentes activas</span><span>${detailText}</span></div><div class="diag-row"><span>Total sin duplicados</span><span>${latestFlights.length} aeronaves</span></div>`;
+  };
+
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7500);
+    const timer = setTimeout(() => controller.abort('Tiempo de espera agotado (12s)'), 12000);
     const url = `${WORKER_URL}?lat=${lat}&lon=${lon}&dist=${dist}&t=${Date.now()}`;
     const res = await fetch(url, { signal: controller.signal });
     clearTimeout(timer);
@@ -369,20 +380,42 @@ async function fetchFlightsData() {
     const data = await res.json();
 
     if (data && data.ok && Array.isArray(data.planes)) {
-      const now = Date.now();
-      latestFlights = data.planes.map(p => ({ ...p, fetchedAt: now }));
-      lastFetchTimestamp = now;
       const srcs = data.activeSources || [];
       const srcSummary = srcs.length > 0 ? srcs.map(s => `${s.name} (${s.count})`).join(' · ') : 'Cloudflare';
-      apiPill.style.color = '#10b981';
-      apiPill.innerText = `🟢 OK · ${srcs.length} fuentes · 15s`;
-      apiPill.classList.remove('err');
-      planesPill.innerText = `✈️ ${latestFlights.length} aviones (150 km)`;
-      diagList.innerHTML = `<div class="diag-row"><span>Servidor</span><span style="color:var(--success)">Conectado (${new Date().toLocaleTimeString()})</span></div><div class="diag-row"><span>Fuentes activas</span><span>${srcSummary}</span></div><div class="diag-row"><span>Total sin duplicados</span><span>${latestFlights.length} aeronaves</span></div>`;
+      applyPlanesSuccess(data.planes, `${srcs.length || 1} fuentes`, srcSummary);
       return;
     }
     throw new Error('Formato inválido');
   } catch (err) {
+    // Respaldo directo inmediato a Airplanes.live si el Worker tarda o falla
+    try {
+      const hAl = "api.airplanes" + ".live";
+      const ctrl2 = new AbortController();
+      const t2 = setTimeout(() => ctrl2.abort('Timeout respaldo'), 8000);
+      const res2 = await fetch(`https://${hAl}/v2/point/${lat}/${lon}/${dist}`, { signal: ctrl2.signal });
+      clearTimeout(t2);
+      if (res2.ok) {
+        const d2 = await res2.json();
+        const acList = Array.isArray(d2.ac) ? d2.ac : [];
+        const mapped = acList
+          .filter(a => typeof a.lat === 'number' && typeof a.lon === 'number' && a.alt_baro !== 'ground')
+          .map(a => ({
+            id: (a.flight || a.r || a.hex || 'N/A').trim(),
+            hex: a.hex || '',
+            type: a.t || 'Avión',
+            reg: a.r || '',
+            lat: a.lat,
+            lon: a.lon,
+            altFt: typeof a.alt_baro === 'number' ? a.alt_baro : 0,
+            gsKt: typeof a.gs === 'number' ? a.gs : 0,
+            track: typeof a.track === 'number' ? a.track : 0
+          }));
+        applyPlanesSuccess(mapped, 'Respaldo Live', `Airplanes.live (${mapped.length})`);
+        return;
+      }
+    } catch (e2) {}
+
+    const errTxt = (typeof err === 'string' ? err : (err && err.message)) || 'Error red';
     const ageSec = lastFetchTimestamp ? Math.round((Date.now() - lastFetchTimestamp) / 1000) : 999;
     if (ageSec < 120 && latestFlights.length > 0) {
       apiPill.style.color = '#fbbf24';
@@ -393,7 +426,7 @@ async function fetchFlightsData() {
       apiPill.innerText = `🔴 Reintentando · ${nextFetchCountdown}s`;
       apiPill.classList.add('err');
     }
-    diagList.innerHTML = `<div class="diag-row"><span>Último intento</span><span style="color:var(--danger)">${err.message || 'Error red'}</span></div>`;
+    diagList.innerHTML = `<div class="diag-row"><span>Último intento</span><span style="color:var(--danger)">${errTxt}</span></div>`;
   }
 }
 

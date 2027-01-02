@@ -1047,6 +1047,7 @@ function startRadarAppOnce() {
 
       <input type="email" id="auth-email" class="auth-input" placeholder="Tu correo electrónico" autocomplete="email">
       <input type="password" id="auth-pass" class="auth-input" placeholder="Contraseña (mínimo 6 caracteres)" autocomplete="current-password">
+      <input type="password" id="auth-pass2" class="auth-input" style="display:none;" placeholder="Repetir contraseña" autocomplete="new-password">
 
       <button type="button" id="auth-submit-btn" class="btn btn-accent" style="width:100%; padding:11px; font-size:0.88rem;" onclick="submitAuthForm()">Entrar al Radar</button>
 
@@ -1118,6 +1119,7 @@ window.switchAuthMode = function(mode) {
   authMode = mode;
   document.getElementById('tab-login').classList.toggle('active', mode === 'login');
   document.getElementById('tab-reg').classList.toggle('active', mode === 'register');
+  document.getElementById('auth-pass2').style.display = mode === 'register' ? 'block' : 'none';
   document.getElementById('auth-submit-btn').textContent = mode === 'login' ? 'Entrar al Radar' : 'Crear cuenta y verificar correo';
   document.getElementById('auth-msg').className = 'auth-msg';
 };
@@ -1125,8 +1127,13 @@ window.switchAuthMode = function(mode) {
 window.submitAuthForm = async function() {
   const email = document.getElementById('auth-email').value.trim();
   const pass = document.getElementById('auth-pass').value;
+  const pass2 = document.getElementById('auth-pass2').value;
   if (!email || pass.length < 6) {
     showAuthMsg('Introduce un correo válido y una contraseña de al menos 6 caracteres.', true);
+    return;
+  }
+  if (authMode === 'register' && pass !== pass2) {
+    showAuthMsg('Las contraseñas no coinciden. Revísalas.', true);
     return;
   }
   const btn = document.getElementById('auth-submit-btn');
@@ -1140,7 +1147,7 @@ window.submitAuthForm = async function() {
       await signInWithEmailAndPassword(auth, email, pass);
     }
   } catch (err) {
-    let msg = 'Error de acceso: ' + err.code;
+    let msg = 'Error de acceso: ' + (err.code || err.message);
     if (err.code === 'auth/email-already-in-use') msg = 'Ese correo ya está registrado. Pulsa en "Iniciar sesión".';
     else if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found') msg = 'Correo o contraseña incorrectos.';
     else if (err.code === 'auth/invalid-email') msg = 'El formato del correo electrónico no es válido.';

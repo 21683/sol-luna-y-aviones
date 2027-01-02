@@ -72,6 +72,17 @@
   @keyframes fadeDown { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
   @keyframes flyAcrossMoon { 0% { transform: translate(-265px, 265px) rotate(45deg); } 100% { transform: translate(265px, -265px) rotate(45deg); } }
   @keyframes flyInText { 0% { opacity: 0; transform: translate(-90px, 24px) scale(0.85); } 100% { opacity: 1; transform: translate(0, 0) scale(1); } }
+  #auth-gate { position: fixed; inset: 0; z-index: 9999; background: radial-gradient(circle at top, #0f172a 0%, #050811 85%); display: flex; align-items: center; justify-content: center; padding: 18px; }
+  #auth-gate.hidden { display: none; }
+  .auth-card { width: 100%; max-width: 390px; background: var(--card); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 22px; padding: 22px 18px; box-shadow: 0 20px 50px rgba(0,0,0,0.85); }
+  .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: #050811; padding: 4px; border-radius: 12px; margin: 14px 0; }
+  .auth-tab { background: transparent; border: none; color: var(--muted); padding: 8px; border-radius: 9px; font-weight: 800; font-size: 0.8rem; cursor: pointer; }
+  .auth-tab.active { background: var(--accent); color: #000; }
+  .auth-input { width: 100%; background: #050811; border: 1px solid var(--border); color: #fff; padding: 11px 12px; border-radius: 11px; font-size: 0.88rem; margin-bottom: 10px; outline: none; }
+  .auth-input:focus { border-color: var(--accent); }
+  .auth-msg { font-size: 0.78rem; line-height: 1.4; margin-top: 10px; padding: 9px 10px; border-radius: 10px; display: none; }
+  .auth-msg.err { display: block; background: rgba(239,68,68,0.16); border: 1px solid var(--danger); color: #fca5a5; }
+  .auth-msg.ok { display: block; background: rgba(16,185,129,0.16); border: 1px solid var(--success); color: #6ee7b7; }
 </style>
 </head>
 <body>
@@ -1005,13 +1016,223 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 
-initGPS();
-requestWakeLock();
-setTarget('both');
-renderLogs();
-fetchFlightsData();
-setInterval(() => fetchFlightsData(), 15000);
-setInterval(() => updateRadarUI(), 1000);
+let appBooted = false;
+function startRadarAppOnce() {
+  if (appBooted) return;
+  appBooted = true;
+  initGPS();
+  requestWakeLock();
+  setTarget('both');
+  renderLogs();
+  fetchFlightsData();
+  setInterval(() => fetchFlightsData(), 15000);
+  setInterval(() => updateRadarUI(), 1000);
+}
+</script>
+
+<!-- PANTALLA DE REGISTRO Y VERIFICACIÓN DE CORREO -->
+<div id="auth-gate">
+  <div class="auth-card">
+    <div style="text-align:center;">
+      <div style="font-size:2.2rem; margin-bottom:4px;">☀️✈️🌙</div>
+      <h2 style="font-size:1.15rem; color:var(--accent); font-weight:900;">Sol, Luna y Aviones</h2>
+      <p style="font-size:0.76rem; color:var(--muted); margin-top:3px;">Acceso exclusivo · Requiere correo verificado</p>
+    </div>
+
+    <div id="auth-form-box">
+      <div class="auth-tabs">
+        <button type="button" id="tab-login" class="auth-tab active" onclick="switchAuthMode('login')">Iniciar sesión</button>
+        <button type="button" id="tab-reg" class="auth-tab" onclick="switchAuthMode('register')">Registrarse</button>
+      </div>
+
+      <input type="email" id="auth-email" class="auth-input" placeholder="Tu correo electrónico" autocomplete="email">
+      <input type="password" id="auth-pass" class="auth-input" placeholder="Contraseña (mínimo 6 caracteres)" autocomplete="current-password">
+
+      <button type="button" id="auth-submit-btn" class="btn btn-accent" style="width:100%; padding:11px; font-size:0.88rem;" onclick="submitAuthForm()">Entrar al Radar</button>
+
+      <div style="text-align:center; margin-top:10px;">
+        <button type="button" onclick="resetUserPassword()" style="background:none; border:none; color:var(--info); font-size:0.75rem; cursor:pointer; text-decoration:underline;">¿Olvidaste tu contraseña?</button>
+      </div>
+    </div>
+
+    <div id="auth-verify-box" style="display:none; text-align:center; margin-top:14px;">
+      <div style="background:rgba(245,158,11,0.12); border:1px solid var(--accent); border-radius:12px; padding:12px; font-size:0.8rem; line-height:1.45;">
+        📧 Hemos enviado un enlace de verificación a:<br>
+        <strong id="verify-email-lbl" style="color:var(--accent);"></strong><br><br>
+        Abre tu correo (revisa <em>Spam</em> si no lo ves), pulsa el enlace y después toca el botón verde de abajo.
+      </div>
+      <button type="button" class="btn btn-success" style="width:100%; padding:11px; margin-top:10px; font-size:0.85rem;" onclick="checkEmailVerifiedNow()">✅ Ya he verificado mi correo</button>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px;">
+        <button type="button" class="btn" onclick="resendVerificationEmail()">📨 Reenviar correo</button>
+        <button type="button" class="btn btn-danger" onclick="logoutFirebaseUser()">← Cambiar correo</button>
+      </div>
+    </div>
+
+    <div id="auth-msg" class="auth-msg"></div>
+  </div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://gstatic.com";
+import {
+  getAuth,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  onAuthStateChanged,
+  signOut,
+  reload
+} from "https://gstatic.com";
+import {
+  getDatabase,
+  ref,
+  set,
+  update
+} from "https://gstatic.com";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCCPUgP6RJ9PhYevmuljDN2DH4GQRNArHI",
+  authDomain: "https://firebaseapp.com",
+  databaseURL: "https://firebasedatabase.app",
+  projectId: "sollunayaviones",
+  storageBucket: "sollunayaviones.firebasestorage.app",
+  messagingSenderId: "830990320135",
+  appId: "1:830990320135:web:73703e0051dcea27d020a2"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+auth.languageCode = 'es';
+const db = getDatabase(app);
+
+let authMode = 'login';
+
+function showAuthMsg(text, isError) {
+  const el = document.getElementById('auth-msg');
+  el.textContent = text;
+  el.className = 'auth-msg ' + (isError ? 'err' : 'ok');
+}
+
+window.switchAuthMode = function(mode) {
+  authMode = mode;
+  document.getElementById('tab-login').classList.toggle('active', mode === 'login');
+  document.getElementById('tab-reg').classList.toggle('active', mode === 'register');
+  document.getElementById('auth-submit-btn').textContent = mode === 'login' ? 'Entrar al Radar' : 'Crear cuenta y verificar correo';
+  document.getElementById('auth-msg').className = 'auth-msg';
+};
+
+window.submitAuthForm = async function() {
+  const email = document.getElementById('auth-email').value.trim();
+  const pass = document.getElementById('auth-pass').value;
+  if (!email || pass.length < 6) {
+    showAuthMsg('Introduce un correo válido y una contraseña de al menos 6 caracteres.', true);
+    return;
+  }
+  const btn = document.getElementById('auth-submit-btn');
+  btn.disabled = true;
+  try {
+    if (authMode === 'register') {
+      const cred = await createUserWithEmailAndPassword(auth, email, pass);
+      await sendEmailVerification(cred.user);
+      showAuthMsg('Cuenta creada. Te hemos enviado el enlace de verificación a tu correo.', false);
+    } else {
+      await signInWithEmailAndPassword(auth, email, pass);
+    }
+  } catch (err) {
+    let msg = 'Error de acceso: ' + err.code;
+    if (err.code === 'auth/email-already-in-use') msg = 'Ese correo ya está registrado. Pulsa en "Iniciar sesión".';
+    else if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found') msg = 'Correo o contraseña incorrectos.';
+    else if (err.code === 'auth/invalid-email') msg = 'El formato del correo electrónico no es válido.';
+    else if (err.code === 'auth/too-many-requests') msg = 'Demasiados intentos. Espera un minuto e inténtalo de nuevo.';
+    showAuthMsg(msg, true);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+window.resendVerificationEmail = async function() {
+  if (!auth.currentUser) return;
+  try {
+    await sendEmailVerification(auth.currentUser);
+    showAuthMsg('Correo de verificación reenviado. Revisa tu bandeja o Spam.', false);
+  } catch (e) {
+    showAuthMsg('Espera un momento antes de volver a reenviar el correo.', true);
+  }
+};
+
+window.checkEmailVerifiedNow = async function() {
+  if (!auth.currentUser) return;
+  try {
+    await reload(auth.currentUser);
+    if (auth.currentUser.emailVerified) {
+      await handleVerifiedAccess(auth.currentUser);
+    } else {
+      showAuthMsg('Todavía consta sin verificar. Pulsa el enlace que te llegó al correo y vuelve a tocar aquí.', true);
+    }
+  } catch (e) {
+    showAuthMsg('Error comprobando verificación. Revisa tu conexión.', true);
+  }
+};
+
+window.resetUserPassword = async function() {
+  const email = document.getElementById('auth-email').value.trim();
+  if (!email) {
+    showAuthMsg('Escribe arriba tu correo electrónico y vuelve a pulsar "¿Olvidaste tu contraseña?".', true);
+    return;
+  }
+  try {
+    await sendPasswordResetEmail(auth, email);
+    showAuthMsg('Te hemos enviado un correo para restablecer tu contraseña.', false);
+  } catch (e) {
+    showAuthMsg('No se pudo enviar el correo de recuperación. Verifica la dirección.', true);
+  }
+};
+
+window.logoutFirebaseUser = async function() {
+  await signOut(auth);
+  document.getElementById('auth-verify-box').style.display = 'none';
+  document.getElementById('auth-form-box').style.display = 'block';
+  document.getElementById('auth-msg').className = 'auth-msg';
+  document.getElementById('auth-gate').classList.remove('hidden');
+};
+
+async function handleVerifiedAccess(user) {
+  document.getElementById('auth-gate').classList.add('hidden');
+  startRadarAppOnce();
+  try {
+    const userRef = ref(db, 'usuarios/' + user.uid);
+    await update(userRef, {
+      email: user.email,
+      verificado: true,
+      ultimoAcceso: new Date().toISOString()
+    });
+  } catch (e) {}
+}
+
+onAuthStateChanged(auth, async (user) => {
+  if (!user) {
+    document.getElementById('auth-gate').classList.remove('hidden');
+    document.getElementById('auth-form-box').style.display = 'block';
+    document.getElementById('auth-verify-box').style.display = 'none';
+    return;
+  }
+  if (!user.emailVerified) {
+    document.getElementById('auth-gate').classList.remove('hidden');
+    document.getElementById('auth-form-box').style.display = 'none';
+    document.getElementById('auth-verify-box').style.display = 'block';
+    document.getElementById('verify-email-lbl').textContent = user.email;
+    try {
+      await set(ref(db, 'usuarios/' + user.uid), {
+        email: user.email,
+        verificado: false,
+        creadoEn: new Date().toISOString()
+      });
+    } catch (e) {}
+    return;
+  }
+  await handleVerifiedAccess(user);
+});
 </script>
 </body>
 </html>
